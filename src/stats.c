@@ -27,7 +27,7 @@ struct visit {
 	char addr[ADDR_TEXT_MAX];
 };
 
-struct bot bots[BOTS];
+struct bot bots[BOTS] BIG_TABLE;
 
 /*
  * Factory defaults that worms try. Only these are ever shown. A visitor's real
@@ -58,7 +58,7 @@ static struct state {
 	uint32_t event_count;
 	uint32_t tried[ARRAY_SIZE(known)];
 	uint32_t tried_other;
-} st;
+} st BIG_TABLE;
 
 static void addr_text(const struct net_in6_addr *a, char *out)
 {
@@ -323,7 +323,7 @@ void stats_load(void)
 
 static void save(int64_t now)
 {
-	static struct state copy;
+	static struct state copy BIG_TABLE;
 
 	copy = st;
 	for (int i = 0; i < LOGS; i++) {

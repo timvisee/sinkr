@@ -284,12 +284,12 @@ def limits():
     check("/.env" in paths and "/_script_____s" in paths, f"paths filtered: {[x[:20] for x in paths]}")
 
     idlers = [connect(a.page) for _ in range(20)]
-    check(stats()["max"] == 96, "stats load while 20 silent clients crowd the page port")
+    check(stats()["max"] > 0, "stats load while 20 silent clients crowd the page port")
 
 
 def load():
-    held = []
-    for goal in (20, 40, 60, 96, 150):
+    held, top = [], stats()["max"]
+    for goal in (20, 60, 96, 180, top, top + 50):
         while len(held) < goal:
             n = len(held)
             held.append(connect([22, 23, 2222, 8080, 21, 25, 3306, 6379, 5900][n % 9], source(n // 4)))
@@ -300,31 +300,31 @@ def load():
             s = stats()
             times.append(time.time() - t)
         ping = subprocess.run(["ping", "-c3", "-i0.2", "-W1", a.host], capture_output=True).returncode == 0
-        check(s["now"] == min(goal, 96) and len(s["bots"]) == s["now"] and ping,
+        check(s["now"] == min(goal, top) and len(s["bots"]) == s["now"] and ping,
               f"{goal} opened: {s['now']} held, {s['away']} away, ping {'ok' if ping else 'lost'}, stats in {max(times):.2f} s at most")
     for h in held:
         h.close()
     took = wait_for(lambda: stats()["now"] == 0, 20)
     check(took is not None, "all slots free after hang-up")
-    held = [connect(22, source(n // 4)) for n in range(96)]
+    held = [connect(22, source(n // 4)) for n in range(stats()["max"])]
     time.sleep(2)
-    check(stats()["now"] == 96, "fills to 96 a second time")
+    check(stats()["now"] == top, f"fills to {top} a second time")
 
 
 def vanish():
     held, ips = [], set()
-    for n in range(60):
+    for n in range(200):
         ips.add(source(n // 4))
         held.append(connect([22, 23, 8080, 3306, 5900, 25][n % 6], source(n // 4)))
     time.sleep(2)
-    check(stats()["now"] == 60, "60 bots held")
+    check(stats()["now"] == 200, "200 bots held")
     for ip in ips:  # their packets now go nowhere, like a pulled cable
         subprocess.run(["ip", "addr", "del", ip + "/32", "dev", a.dev], check=True)
     took = wait_for(lambda: stats()["now"] == 0, 100)
     check(took is not None and took < 75, f"vanished bots gone after {took and round(took)} s")
-    fresh = [connect(22, source(100 + n // 4)) for n in range(96)]
+    fresh = [connect(22, source(100 + n // 4)) for n in range(stats()["max"])]
     time.sleep(2)
-    check(stats()["now"] == 96, "all 96 slots usable again")
+    check(stats()["now"] == stats()["max"], "all slots usable again")
 
 
 def garbage():
@@ -368,8 +368,8 @@ def lights():
     s.sendall(b"INFO\r\n")
     time.sleep(1)
     check(seen()[len(before):] == [white, off, green], f"white flash for a command: {seen()[len(before):]}")
-    held = []
-    for goal, color in ((46, green), (47, yellow), (94, yellow), (95, purple)):
+    held, half = [], stats()["max"] // 2
+    for goal, color in ((half - 2, green), (half - 1, yellow), (2 * half - 2, yellow), (2 * half - 1, purple)):
         while len(held) < goal:
             held.append(connect(22, source(1 + len(held) // 4)))
         time.sleep(1)

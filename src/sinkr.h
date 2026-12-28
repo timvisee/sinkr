@@ -3,12 +3,21 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <zephyr/devicetree.h>
+#include <zephyr/linker/devicetree_regions.h>
 #include <zephyr/net/net_ip.h>
 
 #define BOTS CONFIG_SINKR_BOTS
 #define TEXT_MAX 40
 #define ADDR_TEXT_MAX NET_INET6_ADDRSTRLEN
 #define TX_MAX 192
+
+/* Big tables go to a separate RAM bank, if there is one. It is not zeroed at start. */
+#if DT_NODE_EXISTS(DT_NODELABEL(sramx))
+#define BIG_TABLE Z_GENERIC_SECTION(LINKER_DT_NODE_REGION_NAME(DT_NODELABEL(sramx)))
+#else
+#define BIG_TABLE
+#endif
 
 enum trap_id { T_SSH, T_TELNET, T_WEB, T_FTP, T_SMTP, T_MYSQL, T_REDIS, T_VNC,
 	       T_TLS, T_SMB, T_RDP, T_ADB, T_DOCKER, T_POSTGRES, TRAPS };

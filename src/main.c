@@ -47,7 +47,7 @@ struct web {
 	char buf[1280];
 };
 
-static struct web webs[WEB];
+static struct web webs[WEB] BIG_TABLE;
 static struct {
 	int fd;
 	uint8_t trap;
@@ -517,6 +517,8 @@ int main(void)
 	bool online = false;
 	int stuck;
 
+	memset(bots, 0, sizeof(bots));
+	memset(webs, 0, sizeof(webs));
 	for (int i = 0; i < BOTS; i++) {
 		bots[i].fd = -1;
 	}

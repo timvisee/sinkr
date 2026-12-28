@@ -29,3 +29,10 @@
 		sinkr,stats = &stats_partition;
 	};
 };
+
+/* The second core is off, so take its RAM and the 32 KB bank behind it: 416 KB. */
+/delete-node/ &sramg;
+/delete-node/ &sramh;
+&sram0 {
+	reg = <0x20000000 DT_SIZE_K(416)>;
+};

@@ -2,7 +2,9 @@ mainmenu "sinkr bot trap"
 
 config SINKR_BOTS
 	int "Bots held at once"
-	default 96
+	default 256
+	help
+	  Raise together with the limits in prj.conf. Costs about 1.3 KB each.
 
 config SINKR_WEB
 	int "Connections reserved for the stats page"

@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>sinkr</title>
 <style>
-:root{--bg:#f4f1e6;--ink:#26241c;--dim:#6d6958;--line:#d6d0ba;--trap:#a8501a;color-scheme:light dark}
-@media(prefers-color-scheme:dark){:root{--bg:#1b1a15;--ink:#ece7d6;--dim:#a19b86;--line:#3b382d;--trap:#f0a04b}}
+:root{--bg:#f4f1e6;--ink:#26241c;--dim:#6d6958;--line:#d6d0ba;--trap:#a8501a;--live:#12702f;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#1b1a15;--ink:#ece7d6;--dim:#a19b86;--line:#3b382d;--trap:#f0a04b;--live:#52e082}}
 *{box-sizing:border-box}
 body{margin:0 auto;max-width:44rem;padding:1.25rem 1rem 3rem;background:var(--bg);color:var(--ink);font:1rem/1.45 system-ui,sans-serif}
 h1{margin:0;font-size:1rem}
@@ -22,6 +22,11 @@ a{color:var(--trap)}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 th{font-weight:400;color:var(--dim);font-size:.875rem;text-align:right}
 td{padding:.35rem 0;border-top:1px solid var(--line);text-align:right}
+th+th,td+td{padding-left:.6rem;white-space:nowrap}
+.dot{display:inline-block;width:.65rem;height:.65rem;margin-right:.5rem;border-radius:50%;border:1px solid var(--dim);opacity:.6}
+.dot[class*=" l"]{border:0;opacity:1;background:color-mix(in srgb,var(--live) var(--p),var(--bg))}
+.l1{--p:45%}.l2{--p:62%}.l3{--p:80%}.l4{--p:100%}
+@media(max-width:30rem){table{font-size:.875rem}th{font-size:.8125rem}}
 th:first-child,td:first-child{text-align:left}
 small{color:var(--dim)}
 ol{list-style:none;margin:0;padding:0}
@@ -32,7 +37,7 @@ li span:last-child{flex:none;color:var(--dim);font-variant-numeric:tabular-nums}
 #light i{width:.9rem;height:.9rem;border-radius:50%;border:1px solid var(--dim)}
 #light dt{font-weight:600}
 #light dd{margin:0}
-details{margin-top:2rem}
+footer{display:grid;gap:1rem;margin-top:2rem}
 summary{cursor:pointer;font-weight:700}
 #light{margin-top:.6rem}
 @media(min-width:56rem){
@@ -42,35 +47,56 @@ body{max-width:84rem;padding:2rem 2.5rem 3rem}
 .hero strong{font-size:2rem}
 #marks{height:9rem;gap:2px}
 .cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 3.5rem;align-items:start}
+.events{grid-column:1/-1}
 }
+@media(min-width:80rem){
+body{max-width:112rem;padding:1.25rem 2.5rem;font-size:.9375rem}
+.top{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 3.5rem;align-items:end}
+.hero{margin:.5rem 0 0}
+#now{font-size:5.5rem}
+#marks{height:6rem}
+h2{margin-top:1.25rem}
+td,li{padding-block:.2rem}
+.cols{grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr) minmax(0,1.5fr);gap:0 3rem}
+.events{grid-column:auto}
+footer{grid-template-columns:auto 1fr auto;gap:0 3rem;margin-top:1rem}
+}
+@media(min-width:80rem) and (max-height:52rem){#log li:nth-child(n+13){display:none}}
 @media(prefers-reduced-motion:reduce){#marks i{transition:none}}
 </style>
 </head>
 <body>
 <h1>sinkr, a trap for bots</h1>
 <p class="dim">This board pretends to be a weak server and answers as slowly as it can.</p>
+<div class="top">
 <div class="hero">
 <div><div id="now">–</div><span id="of">bots stuck right now</span></div>
 <p><strong id="wasted">–</strong><br>of bot time wasted</p>
 <p><strong id="caught">–</strong><br>caught so far</p>
 </div>
+<div>
 <div id="marks" role="img" aria-label="One bar per stuck bot"></div>
 <p class="dim">One bar per stuck bot. It grows the longer the bot stays.</p>
+</div>
+</div>
 <div class="cols">
 <div>
 <h2>Traps</h2>
 <table><thead><tr><th>Trap</th><th>Stuck</th><th>Caught</th><th>Longest</th></tr></thead><tbody id="traps"></tbody></table>
-<h2>Longest visits</h2>
-<ol id="top"></ol>
 </div>
 <div>
+<h2>Longest visits</h2>
+<ol id="top"></ol>
 <h2>Most tried passwords</h2>
 <p class="dim">Only well-known factory defaults are listed. Anything else is just counted.</p>
 <ol id="pass"></ol>
+</div>
+<div class="events">
 <h2>Latest events</h2>
 <ol id="log"></ol>
 </div>
 </div>
+<footer>
 <details>
 <summary>What the light on the board means</summary>
 <dl id="light">
@@ -82,8 +108,9 @@ body{max-width:84rem;padding:2rem 2.5rem 3rem}
 <i style="background:#2f6fed"></i><dt>Blinking blue</dt><dd>no network address yet</dd>
 </dl>
 </details>
-<p class="dim" id="state" role="status" style="margin-top:2rem">Loading…</p>
-<p style="margin-top:.6rem"><a href="https://github.com/timvisee/sinkr" rel="noreferrer">Source code on GitHub</a></p>
+<p class="dim" id="state" role="status">Loading…</p>
+<p><a href="https://github.com/timvisee/sinkr" rel="noreferrer">Source code on GitHub</a></p>
+</footer>
 <script>
 const $=id=>document.getElementById(id);
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
@@ -112,7 +139,9 @@ function show(s){
     m.title=b?name(b[1])+', '+b[3]+', '+time(b[2]):'';
   });
   $('traps').replaceChildren(...s.traps.map(t=>{
-    const tr=el('tr'),first=el('td',t[0]+' ');
+    const tr=el('tr'),first=el('td'),n=t[3];
+    // Greener with more bots: 1, 2 to 4, 5 to 9, 10 or more.
+    first.append(el('i',null,'dot'+(n?' l'+(n<2?1:n<5?2:n<10?3:4):'')),t[0]+' ');
     first.append(el('small',t[2]?t[1]+', '+t[2]:t[1]));
     tr.append(first,el('td',t[3]),el('td',t[4]),el('td',t[5]?time(t[5]):'–'));
     return tr;
