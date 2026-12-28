@@ -1,0 +1,56 @@
+/* Keeps one record in flash, so the stats survive a restart. */
+
+#include <zephyr/device.h>
+#include <zephyr/drivers/flash.h>
+#include <zephyr/kvss/nvs.h>
+#include <zephyr/storage/flash_map.h>
+#include <zephyr/sys/printk.h>
+
+#include "sinkr.h"
+
+#define PART DT_CHOSEN(sinkr_stats)
+#define RECORD 1
+
+static struct nvs_fs fs = {
+	.flash_device = PARTITION_NODE_DEVICE(PART),
+	.offset = PARTITION_NODE_OFFSET(PART),
+};
+static bool ready;
+
+void store_init(void)
+{
+	struct flash_pages_info page;
+	int ret = device_is_ready(fs.flash_device)
+			  ? flash_get_page_info_by_offs(fs.flash_device, fs.offset, &page)
+			  : -ENODEV;
+
+	if (ret == 0) {
+		fs.sector_size = page.size;
+		fs.sector_count = PARTITION_NODE_SIZE(PART) / page.size;
+		ret = nvs_mount(&fs);
+		if (ret < 0) {
+			/* Unreadable, for example after a power cut: start over. */
+			printk("Saved stats unreadable (%d), erasing\n", ret);
+			ret = flash_erase(fs.flash_device, fs.offset, PARTITION_NODE_SIZE(PART));
+			ret = ret < 0 ? ret : nvs_mount(&fs);
+		}
+	}
+	ready = ret == 0;
+	if (!ready) {
+		printk("Stats will not be saved: %d\n", ret);
+	}
+}
+
+bool store_read(void *data, size_t len)
+{
+	return ready && nvs_read(&fs, RECORD, data, len) == (ssize_t)len;
+}
+
+void store_write(const void *data, size_t len)
+{
+	ssize_t ret = ready ? nvs_write(&fs, RECORD, data, len) : 0;
+
+	if (ret < 0) {
+		printk("Saving stats failed: %d\n", (int)ret);
+	}
+}

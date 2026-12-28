@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>sinkr</title>
+<style>
+:root{--bg:#f4f1e6;--ink:#26241c;--dim:#6d6958;--line:#d6d0ba;--trap:#a8501a;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#1b1a15;--ink:#ece7d6;--dim:#a19b86;--line:#3b382d;--trap:#f0a04b}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:44rem;padding:1.25rem 1rem 3rem;background:var(--bg);color:var(--ink);font:1rem/1.45 system-ui,sans-serif}
+h1{margin:0;font-size:1rem}
+h2{margin:2rem 0 .4rem;font-size:1rem}
+p{margin:0}
+.dim{color:var(--dim)}
+a{color:var(--trap)}
+#now{font-size:5.5rem;line-height:1;font-weight:700;letter-spacing:-.04em;color:var(--trap)}
+.hero{display:flex;flex-wrap:wrap;gap:.25rem 2rem;align-items:flex-end;margin:1.25rem 0 1rem}
+.hero strong{font-size:1.5rem;font-variant-numeric:tabular-nums}
+#marks{display:flex;align-items:flex-end;gap:1px;height:7rem;border-bottom:2px solid var(--ink)}
+#marks i{flex:1;min-width:0;height:0;background:var(--trap);transition:height .6s}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th{font-weight:400;color:var(--dim);font-size:.875rem;text-align:right}
+td{padding:.35rem 0;border-top:1px solid var(--line);text-align:right}
+th:first-child,td:first-child{text-align:left}
+small{color:var(--dim)}
+ol{list-style:none;margin:0;padding:0}
+li{display:flex;gap:.75rem;justify-content:space-between;padding:.35rem 0;border-top:1px solid var(--line)}
+li span{min-width:0;overflow-wrap:anywhere}
+li span:last-child{flex:none;color:var(--dim);font-variant-numeric:tabular-nums}
+#light{display:grid;grid-template-columns:auto auto 1fr;gap:.35rem .6rem;align-items:center;margin:0}
+#light i{width:.9rem;height:.9rem;border-radius:50%;border:1px solid var(--dim)}
+#light dt{font-weight:600}
+#light dd{margin:0}
+@media(prefers-reduced-motion:reduce){#marks i{transition:none}}
+</style>
+</head>
+<body>
+<h1>sinkr, a trap for bots</h1>
+<p class="dim">This board pretends to be a weak server and answers as slowly as it can.</p>
+<div class="hero">
+<div><div id="now">–</div><span id="of">bots stuck right now</span></div>
+<p><strong id="wasted">–</strong><br>of bot time wasted</p>
+<p><strong id="caught">–</strong><br>caught so far</p>
+</div>
+<div id="marks" role="img" aria-label="One bar per stuck bot"></div>
+<p class="dim">One bar per stuck bot. It grows the longer the bot stays.</p>
+<h2>Traps</h2>
+<table><thead><tr><th>Trap</th><th>Stuck</th><th>Caught</th><th>Longest</th></tr></thead><tbody id="traps"></tbody></table>
+<h2>The light on the board</h2>
+<dl id="light">
+<i style="background:#2fbf4f"></i><dt>Green</dt><dd>online, less than half full</dd>
+<i style="background:#f2cf1d"></i><dt>Yellow</dt><dd>at least half full</dd>
+<i style="background:#b04be0"></i><dt>Purple</dt><dd>completely full</dd>
+<i style="background:#e5322d"></i><dt>Red flash</dt><dd>caught a bot</dd>
+<i style="background:#fff"></i><dt>White flash</dt><dd>a bot typed a name or command</dd>
+<i style="background:#2f6fed"></i><dt>Blinking blue</dt><dd>no network address yet</dd>
+</dl>
+<h2>Longest visits</h2>
+<ol id="top"></ol>
+<h2>Most tried passwords</h2>
+<p class="dim">Only well-known factory defaults are listed. Anything else is just counted.</p>
+<ol id="pass"></ol>
+<h2>Latest events</h2>
+<ol id="log"></ol>
+<p class="dim" id="state" role="status" style="margin-top:2rem">Loading…</p>
+<p style="margin-top:.6rem"><a href="https://github.com/timvisee/sinkr" rel="noreferrer">Source code on GitHub</a></p>
+<script>
+const $=id=>document.getElementById(id);
+const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
+function time(s){
+  if(s<60)return s+' s';
+  const m=Math.floor(s/60),h=Math.floor(m/60),d=Math.floor(h/24);
+  if(m<60)return m+' min '+s%60+' s';
+  if(h<24)return h+' h '+m%60+' min';
+  return d+' d '+h%24+' h';
+}
+function row(left,right){const li=el('li');li.append(el('span',left),el('span',right));return li}
+function fill(id,rows,empty){$(id).replaceChildren(...(rows.length?rows:[row(empty,'')]))}
+function show(s){
+  const name=t=>s.traps[t]?s.traps[t][0]:'?';
+  $('now').textContent=s.now;
+  $('of').textContent=(s.now==1?'bot':'bots')+' stuck right now, room for '+s.max;
+  $('wasted').textContent=time(s.wasted);
+  $('caught').textContent=s.caught;
+  const marks=$('marks');
+  while(marks.children.length<s.max)marks.append(el('i'));
+  const secs=new Map(s.bots.map(b=>[b[0],b]));
+  // Log scale: one minute is about a third, a day fills the strip.
+  [...marks.children].forEach((m,i)=>{
+    const b=secs.get(i);
+    m.style.height=b?Math.min(100,6+94*Math.log1p(b[2]/5)/Math.log1p(17280))+'%':'0';
+    m.title=b?name(b[1])+', '+b[3]+', '+time(b[2]):'';
+  });
+  $('traps').replaceChildren(...s.traps.map(t=>{
+    const tr=el('tr'),first=el('td',t[0]+' ');
+    first.append(el('small',t[2]?t[1]+', '+t[2]:t[1]));
+    tr.append(first,el('td',t[3]),el('td',t[4]),el('td',t[5]?time(t[5]):'–'));
+    return tr;
+  }));
+  fill('top',s.top.map(t=>row(name(t[0])+' from '+t[1],time(t[2]))),'No finished visits yet');
+  const pass=s.pass.map(p=>row(p[0]||'(empty)',p[1]+'×'));
+  if(s.other)pass.push(row('anything else',s.other+'×'));
+  fill('pass',pass,'None yet');
+  fill('log',s.log.map(e=>{
+    const [ago,kind,trap,addr,stayed,detail]=e;
+    const text=kind==1?addr+' left '+name(trap)+' after '+time(stayed)
+      :kind==2?addr+' tried the name '+detail+' on '+name(trap)
+      :kind==3?addr+' sent '+name(trap)+' the command '+detail
+      :kind==4?addr+' says it is '+detail+' on '+name(trap)
+      :addr+' got stuck in '+name(trap)+(detail?', asking for '+detail:'');
+    return row(text,time(ago)+' ago');
+  }),'Nothing yet');
+  $('state').textContent='Live, updates every 3 seconds. Board running for '+time(s.up)+'. '+s.away+' turned away because the trap or their share of it was full.';
+}
+let timer,busy=false;
+async function tick(){
+  if(busy)return;
+  busy=true;
+  clearTimeout(timer);
+  const stop=new AbortController(),t=setTimeout(()=>stop.abort(),8000);
+  try{
+    const r=await fetch(location.origin+'/stats.json',{signal:stop.signal,cache:'no-store'});
+    show(await r.json());
+  }catch(e){
+    $('state').textContent='No answer from the board. Trying again.';
+  }
+  clearTimeout(t);
+  busy=false;
+  timer=setTimeout(tick,3000);
+}
+// Phones pause hidden pages, so catch up as soon as this one is visible again.
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick()});
+tick();
+</script>
+</body>
+</html>

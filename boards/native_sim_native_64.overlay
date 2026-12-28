@@ -1,0 +1,5 @@
+/ {
+	chosen {
+		sinkr,stats = &storage_partition;
+	};
+};

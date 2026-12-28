@@ -1,0 +1,31 @@
+/* Same MAC, and so the same DHCP address, after every restart. */
+&enet {
+	/delete-property/ zephyr,random-mac-address;
+	nxp,unique-mac;
+};
+
+/* The board file enables only red and green. */
+&blue_led {
+	status = "okay";
+};
+
+/* Saved stats: the last 128 KB of the internal flash, cut from the unused second slot. */
+&slot1_partition {
+	reg = <0x10a000 0xd6000>;
+};
+
+&flash {
+	partitions {
+		stats_partition: partition@1e0000 {
+			compatible = "zephyr,mapped-partition";
+			label = "stats";
+			reg = <0x1e0000 DT_SIZE_K(128)>;
+		};
+	};
+};
+
+/ {
+	chosen {
+		sinkr,stats = &stats_partition;
+	};
+};

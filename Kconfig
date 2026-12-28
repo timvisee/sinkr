@@ -1,0 +1,43 @@
+mainmenu "sinkr bot trap"
+
+config SINKR_BOTS
+	int "Bots held at once"
+	default 96
+
+config SINKR_WEB
+	int "Connections reserved for the stats page"
+	default 8
+
+config SINKR_PAGE_PORT
+	int "Port of the stats page"
+	default 4040
+	help
+	  Must differ from the ports of the traps.
+
+config SINKR_SAVE_SECONDS
+	int "Seconds between saving the stats to flash"
+	default 60
+
+config SINKR_RESET_PATH
+	string "Path on the page port that resets the stats"
+	default "/reset"
+	help
+	  Needs the password of the stats page, if there is one. No more than 39 characters.
+
+config SINKR_PASSWORD
+	string "Password of the stats page, user name sinkr"
+	help
+	  Set it in secret.conf, which git ignores. Empty: no password.
+
+config SINKR_PER_ADDRESS
+	int "Bots held per address (IPv6: per /64)"
+	default 8
+	help
+	  Raise this only for load tests from a single machine.
+
+# Room in the file table for sockets that are accepted and closed again.
+config ZVFS_OPEN_ADD_SIZE_SINKR
+	int
+	default 8
+
+source "Kconfig.zephyr"

@@ -1,0 +1,4 @@
+# NXP MCU-Link debug probe and serial console (FRDM-MCXN947): access for the logged-in user
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1fc9", ATTRS{idProduct}=="0143", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1fc9", ATTRS{idProduct}=="0143", TAG+="uaccess"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1fc9", ATTRS{idProduct}=="0143", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
