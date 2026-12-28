@@ -30,6 +30,7 @@
 #define REQUEST_MAX 8192   /* header bytes before we hang up */
 #define RETRY_MS 20        /* when the network stack has no room */
 #define WATCHDOG_MS 8000
+#define BLOCKED_MS (CONFIG_SINKR_BLOCKED_SECONDS * 1000)
 #define SAVE_MS (CONFIG_SINKR_SAVE_SECONDS * 1000)
 
 struct web {
@@ -54,7 +55,7 @@ static struct {
 	uint16_t port;
 } listeners[LISTENERS];
 static int listener_count;
-static struct zsock_pollfd fds[LISTENERS + BOTS + WEB];
+static struct zsock_pollfd fds[LISTENERS + BOTS + WEB] BIG_TABLE;
 static int64_t next_light;
 
 static const uint8_t page_gz[] = {
@@ -170,9 +171,17 @@ static void open_listener(uint8_t trap, uint16_t port)
 /* Up to 25% extra, so the bots are not all served at the same moment. */
 static int64_t next_turn(const struct bot *b, int64_t now)
 {
-	uint32_t delay = traps[b->trap].delay_ms;
+	uint32_t delay = b->pace != 0 ? b->pace : traps[b->trap].delay_ms;
 
-	return now + delay + sys_rand32_get() % (delay / 4);
+	return now + delay + sys_rand32_get() % (delay / 4 + 1);
+}
+
+void bot_send(struct bot *b, const void *data, size_t len, int64_t now)
+{
+	if (len > 0 && !b->dead) {
+		b->dead = send_some(b->fd, data, len) != (int)len;
+		b->last_tx = now;
+	}
 }
 
 static bool same_source(const struct net_in6_addr *a, const struct net_in6_addr *b)
@@ -233,6 +242,9 @@ static void log_catch(struct bot *b, int64_t now)
 
 static void drop_bot(struct bot *b, int64_t now)
 {
+	if (traps[b->trap].gone != NULL) {
+		traps[b->trap].gone(b);
+	}
 	log_catch(b, now);
 	stats_left(b, now);
 	hang_up(b->fd);
@@ -246,14 +258,22 @@ static void bot_input(struct bot *b, int64_t now)
 
 	if (n < 0) {
 		drop_bot(b, now);
-	} else if (n > 0 && traps[b->trap].input != NULL) {
+		return;
+	}
+	if (n > 0) {
+		b->blocked = 0; /* does not read, but it is there */
+	}
+	if (n > 0 && traps[b->trap].input != NULL) {
 		traps[b->trap].input(b, in, n, now);
+		if (b->dead) {
+			drop_bot(b, now);
+		}
 	}
 }
 
 static void bot_turn(struct bot *b, int64_t now)
 {
-	uint8_t out[TX_MAX];
+	static uint8_t out[TX_MAX] BIG_TABLE;
 	size_t len;
 
 	/* The web trap waits for the request, so that the log can show the path. */
@@ -263,11 +283,28 @@ static void bot_turn(struct bot *b, int64_t now)
 	}
 	log_catch(b, now);
 
-	len = traps[b->trap].next(b, out, now);
+	b->pace = 0;
+	len = b->dead ? 0 : traps[b->trap].next(b, out, now);
+	if (b->dead) {
+		drop_bot(b, now);
+		return;
+	}
 	b->next = next_turn(b, now);
 	if (len > 0) {
 		/* A part that does not fit is lost. Nobody will miss it. */
-		if (send_some(b->fd, out, len) < 0) {
+		int n = send_some(b->fd, out, len);
+
+		/*
+		 * TCP drops a bot that does not confirm what we send. But when a
+		 * bot stops reading, nothing is sent any more, and TCP would wait
+		 * forever, even if the bot is long gone.
+		 */
+		if (n > 0) {
+			b->blocked = 0;
+		} else if (b->blocked == 0) {
+			b->blocked = now;
+		}
+		if (n < 0 || (n == 0 && now - b->blocked >= BLOCKED_MS)) {
 			drop_bot(b, now);
 			return;
 		}
@@ -529,6 +566,7 @@ int main(void)
 	http_init();
 	store_init();
 	stats_load();
+	ssh_init();
 	watchdog_init();
 
 	open_listener(T_WEB, PAGE_PORT);

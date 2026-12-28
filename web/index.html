@@ -29,8 +29,11 @@ th+th,td+td{padding-left:.6rem;white-space:nowrap}
 @media(max-width:30rem){table{font-size:.8125rem}td small{display:none}td{white-space:nowrap}th{font-size:.75rem}th+th,td+td{padding-left:.35rem}.dot{margin-right:.35rem}}
 th:first-child,td:first-child{text-align:left}
 small{color:var(--dim)}
+h2 .dim{font-weight:400;font-size:.875rem}
+code,.code span:first-child{font:.875em ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+code{color:var(--trap)}
 ol{list-style:none;margin:0;padding:0}
-li{display:flex;gap:.75rem;justify-content:space-between;padding:.35rem 0;border-top:1px solid var(--line)}
+li{display:flex;align-items:baseline;gap:.75rem;justify-content:space-between;padding:.35rem 0;border-top:1px solid var(--line)}
 li span{min-width:0;overflow-wrap:anywhere}
 li span:last-child{flex:none;color:var(--dim);font-variant-numeric:tabular-nums}
 #light{display:grid;grid-template-columns:auto auto 1fr;gap:.35rem .6rem;align-items:center;margin:0}
@@ -61,7 +64,8 @@ td,li{padding-block:.2rem}
 .events{grid-column:auto}
 footer{grid-template-columns:auto 1fr auto;gap:0 3rem;margin-top:1rem}
 }
-@media(min-width:80rem) and (max-height:52rem){#log li:nth-child(n+13){display:none}}
+@media(min-width:80rem){#typed li:nth-child(n+13),#log li:nth-child(n+9),#pass li:nth-child(n+8),#ran li:nth-child(n+7){display:none}}
+@media(min-width:80rem) and (max-height:52rem){#typed li:nth-child(n+9),#log li:nth-child(n+6),#top li:nth-child(n+4),#pass li:nth-child(n+5),#ran li:nth-child(n+5){display:none}}
 @media(prefers-reduced-motion:reduce){#marks i{transition:none}}
 </style>
 </head>
@@ -87,11 +91,14 @@ footer{grid-template-columns:auto 1fr auto;gap:0 3rem;margin-top:1rem}
 <div>
 <h2>Longest visits</h2>
 <ol id="top"></ol>
-<h2>Most tried passwords</h2>
-<p class="dim">Only well-known factory defaults are listed. Anything else is just counted.</p>
-<ol id="pass"></ol>
+<h2>Most tried passwords <span class="dim" id="logins"></span></h2>
+<ol id="pass" class="code"></ol>
+<h2>Most used commands <span class="dim" id="commands"></span></h2>
+<ol id="ran" class="code"></ol>
 </div>
 <div class="events">
+<h2>What bots typed</h2>
+<ol id="typed"></ol>
 <h2>Latest events</h2>
 <ol id="log"></ol>
 </div>
@@ -104,7 +111,7 @@ footer{grid-template-columns:auto 1fr auto;gap:0 3rem;margin-top:1rem}
 <i style="background:#f2cf1d"></i><dt>Yellow</dt><dd>at least half full</dd>
 <i style="background:#b04be0"></i><dt>Purple</dt><dd>completely full</dd>
 <i style="background:#e5322d"></i><dt>Red flash</dt><dd>caught a bot</dd>
-<i style="background:#fff"></i><dt>White flash</dt><dd>a bot typed a name or command</dd>
+<i style="background:#fff"></i><dt>White flash</dt><dd>a bot tried a login or command</dd>
 <i style="background:#2f6fed"></i><dt>Blinking blue</dt><dd>no network address yet</dd>
 </dl>
 </details>
@@ -149,9 +156,15 @@ function show(s){
     return tr;
   }));
   fill('top',s.top.map(t=>row(name(t[0])+' from '+t[1],time(t[2]))),'No finished visits yet');
-  const pass=s.pass.map(p=>row(p[0]||'(empty)',p[1]+'×'));
-  if(s.other)pass.push(row('anything else',s.other+'×'));
-  fill('pass',pass,'None yet');
+  $('logins').textContent=s.logins?s.logins+' logins tried':'';
+  $('commands').textContent=s.commands?s.commands+' in all':'';
+  fill('pass',s.pass.map(p=>row(p[0]||'(empty)',(p[2]?'as '+p[2]+', ':'')+p[1]+'×')),'None yet');
+  fill('ran',s.ran.map(c=>row(c[0],c[1]+'×')),'None yet');
+  fill('typed',s.typed.map(e=>{
+    const [ago,kind,trap,addr,user,text]=e,li=row('',time(ago)+' ago'),line=li.firstChild;
+    line.append(kind==0?'Login ':kind==1?'Name ':'',el('code',kind==0?user+' / '+(text||'(empty)'):kind==1?user:text),' ',el('small',name(trap)+', '+addr));
+    return li;
+  }),'Nothing yet');
   fill('log',s.log.map(e=>{
     const [ago,kind,trap,addr,stayed,detail]=e;
     const text=kind==1?addr+' left '+name(trap)+' after '+time(stayed)
@@ -171,6 +184,7 @@ function count(){
   const bots=last.bots.map(b=>[b[0],b[1],b[2]+d,b[3]]);
   show({...last,bots,up:last.up+d,wasted:last.wasted+last.now*d,
     traps:last.traps.map((t,i)=>[...t.slice(0,5),Math.max(t[5],...bots.filter(b=>b[1]==i).map(b=>b[2])),t[6]+t[3]*d]),
+    typed:last.typed.map(e=>[e[0]+d,...e.slice(1)]),
     log:last.log.map(e=>[e[0]+d,...e.slice(1)])});
 }
 setInterval(count,1000);

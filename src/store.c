@@ -1,4 +1,4 @@
-/* Keeps one record in flash, so the stats survive a restart. */
+/* Keeps a few records in flash, so the stats survive a restart. */
 
 #include <zephyr/device.h>
 #include <zephyr/drivers/flash.h>
@@ -9,7 +9,6 @@
 #include "sinkr.h"
 
 #define PART DT_CHOSEN(sinkr_stats)
-#define RECORD 1
 
 static struct nvs_fs fs = {
 	.flash_device = PARTITION_NODE_DEVICE(PART),
@@ -42,14 +41,14 @@ void store_init(void)
 }
 
 /* Returns the size of the saved record, or a negative number. */
-int store_read(void *data, size_t len)
+int store_read(enum record id, void *data, size_t len)
 {
-	return ready ? nvs_read(&fs, RECORD, data, len) : -ENODEV;
+	return ready ? nvs_read(&fs, id, data, len) : -ENODEV;
 }
 
-void store_write(const void *data, size_t len)
+void store_write(enum record id, const void *data, size_t len)
 {
-	ssize_t ret = ready ? nvs_write(&fs, RECORD, data, len) : 0;
+	ssize_t ret = ready ? nvs_write(&fs, id, data, len) : 0;
 
 	if (ret < 0) {
 		printk("Saving stats failed: %d\n", (int)ret);

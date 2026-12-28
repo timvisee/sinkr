@@ -31,6 +31,18 @@ config SINKR_PASSWORD
 	help
 	  Set it in secret.conf, which git ignores. Empty: no password.
 
+config SINKR_SSH_SESSIONS
+	int "SSH bots that get a real conversation"
+	default 16
+	help
+	  The others get the simple trap. Costs about 0.7 KB each. No more than 127.
+
+config SINKR_BLOCKED_SECONDS
+	int "Seconds to keep a bot that does not read what we send"
+	default 600
+	help
+	  Such a bot may have vanished: from here that looks the same.
+
 config SINKR_PER_ADDRESS
 	int "Bots held per address (IPv6: per /64)"
 	default 8

@@ -1,5 +1,5 @@
 / {
 	chosen {
-		sinkr,stats = &storage_partition;
+		sinkr,stats = &slot1_partition;
 	};
 };

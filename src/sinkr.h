@@ -10,7 +10,7 @@
 #define BOTS CONFIG_SINKR_BOTS
 #define TEXT_MAX 40
 #define ADDR_TEXT_MAX NET_INET6_ADDRSTRLEN
-#define TX_MAX 192
+#define TX_MAX 640
 
 /* Big tables go to a separate RAM bank, if there is one. It is not zeroed at start. */
 #if DT_NODE_EXISTS(DT_NODELABEL(sramx))
@@ -42,35 +42,44 @@ struct http {
 	bool auth;             /* the right password was sent */
 };
 
-/* One command line from a bot, filtered, without anything that follows a password word. */
-struct line {
+#define USER_MAX 24
+#define TYPED_MAX 128
+
+/* What a bot typed, or sent as a query. Printable characters only. */
+struct typed {
+	char user[USER_MAX]; /* Android debug keeps its packet header here */
 	uint8_t len;
-	uint8_t first_len; /* length of the first word, 0 while reading it */
-	uint8_t pass_match, auth_match;
-	bool hide;
-	bool hide_next; /* the line after "su" may be a password */
-	uint8_t logged; /* commands logged for this bot */
-	char text[TEXT_MAX];
+	char text[TYPED_MAX];
 };
+
+enum shell_state { SHELL_WAIT, SHELL_PROMPT, SHELL_BUSY };
 
 struct bot {
 	int fd; /* -1: free slot */
 	uint8_t trap;
 	bool logged;
+	bool heard; /* it said something */
+	bool dead;  /* sending failed, hang up */
 	uint8_t phase;
 	uint8_t iac;
 	bool last_cr;
+	uint8_t shell;
+	uint8_t tries, commands;
+	int8_t session; /* SSH, 0: none */
 	uint32_t step;
+	uint32_t pace; /* set by a trap: milliseconds until its next turn, 0: the usual */
 	int64_t since;
 	int64_t next;
 	int64_t last_tx;
+	int64_t blocked; /* since when nothing could be sent, 0: not blocked */
 	struct net_in6_addr addr;
-	struct http http; /* Telnet borrows http.path for the login name */
-	struct line line;
-	uint8_t tries;      /* Telnet logins */
-	uint8_t secret_len; /* a password is only ever hashed, never kept */
-	uint32_t secret_hash;
-	uint32_t words_left, bulk_left, number; /* Redis protocol */
+	union {
+		struct http http; /* web traps */
+		struct typed typed; /* all others */
+	};
+	/* For the binary protocols: position in the header, bytes left, a number, replies owed */
+	uint8_t head_len, owed;
+	uint32_t left, number, queue;
 };
 
 struct trap {
@@ -82,6 +91,8 @@ struct trap {
 	/* Optional. Without it, input is thrown away. */
 	void (*input)(struct bot *b, const uint8_t *in, size_t len, int64_t now);
 	bool http; /* wait for the request before answering */
+	/* Optional, called before the bot is dropped. */
+	void (*gone)(struct bot *b);
 	/* First bytes, for traps that promise a lot and then trickle. */
 	const uint8_t *hello;
 	uint8_t hello_len;
@@ -91,8 +102,41 @@ extern const struct trap traps[TRAPS];
 
 /* traps.c */
 char clean_char(uint8_t c);
+size_t put_str(uint8_t *out, const char *s);
+size_t put_random(uint8_t *out);
+size_t banner_next(struct bot *b, uint8_t *out, int64_t now);
 void http_init(void);
 void http_feed(struct http *h, const uint8_t *in, size_t len);
+
+/* talk.c */
+void redis_input(struct bot *b, const uint8_t *in, size_t len, int64_t now);
+size_t redis_next(struct bot *b, uint8_t *out, int64_t now);
+void mysql_input(struct bot *b, const uint8_t *in, size_t len, int64_t now);
+size_t mysql_next(struct bot *b, uint8_t *out, int64_t now);
+void pg_input(struct bot *b, const uint8_t *in, size_t len, int64_t now);
+size_t pg_next(struct bot *b, uint8_t *out, int64_t now);
+void vnc_input(struct bot *b, const uint8_t *in, size_t len, int64_t now);
+size_t vnc_next(struct bot *b, uint8_t *out, int64_t now);
+void rdp_input(struct bot *b, const uint8_t *in, size_t len, int64_t now);
+size_t rdp_next(struct bot *b, uint8_t *out, int64_t now);
+void adb_input(struct bot *b, const uint8_t *in, size_t len, int64_t now);
+size_t adb_next(struct bot *b, uint8_t *out, int64_t now);
+
+/* ssh.c */
+void ssh_init(void);
+void ssh_input(struct bot *b, const uint8_t *in, size_t len, int64_t now);
+size_t ssh_next(struct bot *b, uint8_t *out, int64_t now);
+void ssh_gone(struct bot *b);
+
+/* shell.c */
+bool shell_login(struct bot *b, int64_t now, const char *user, const char *pass);
+size_t shell_run(struct bot *b, const char *line, char *out, size_t max, int64_t now);
+bool typed_feed(struct bot *b, uint8_t c);
+size_t shell_next(struct bot *b, char *out);
+
+/* main.c */
+/* Sends right away, from an input function. Marks the bot dead if not all of it fits. */
+void bot_send(struct bot *b, const void *data, size_t len, int64_t now);
 
 /* lights.c */
 void lights_init(void);
@@ -102,16 +146,18 @@ void lights_typed(int64_t now);
 int64_t lights_update(int64_t now, bool online, int stuck);
 
 /* stats.c */
-enum log_kind { LOG_CAUGHT, LOG_LEFT, LOG_NAME, LOG_COMMAND, LOG_CLIENT };
+enum log_kind { LOG_CAUGHT, LOG_LEFT, LOG_NAME, LOG_COMMAND, LOG_CLIENT }; /* name, command: old saves only */
 
 extern struct bot bots[BOTS];
 
 void stats_caught(const struct bot *b);
 void stats_away(void);
 void stats_log(enum log_kind kind, const struct bot *b, int64_t now, const char *detail);
-void stats_password(uint32_t hash, uint8_t len);
-uint32_t hash_step(uint32_t hash, uint8_t c);
-#define HASH_START 2166136261u
+/* Logins, names and commands get their own log. The texts must be printable. */
+char typed_char(uint8_t c);
+void typed_login(const struct bot *b, int64_t now, const char *user, const char *pass);
+void typed_name(const struct bot *b, int64_t now, const char *name);
+void typed_command(const struct bot *b, int64_t now, const char *text);
 void stats_left(const struct bot *b, int64_t now);
 void stats_summary(int *stuck, uint32_t *caught, uint32_t *away);
 
@@ -121,8 +167,9 @@ void stats_clear(int64_t now);
 
 /* store.c */
 void store_init(void);
-int store_read(void *data, size_t len);
-void store_write(const void *data, size_t len);
+enum record { RECORD_STATS = 1, RECORD_COUNTS, RECORD_TYPED, RECORD_HOST_KEY, RECORD_RUNS };
+int store_read(enum record id, void *data, size_t len);
+void store_write(enum record id, const void *data, size_t len);
 
 struct json_cursor {
 	uint16_t item;

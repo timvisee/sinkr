@@ -5,6 +5,12 @@ kinds of server (SSH, Telnet, web, databases and more) and answers as slowly as
 it can, so bots stay connected and waste their time. Nothing a bot sends is
 ever executed.
 
+Some traps hold a conversation first, because bots leave when an answer makes
+no sense. SSH and Telnet ask for a login, refuse most first tries, and then show
+a fake shell with canned answers. PostgreSQL, MySQL, Redis, VNC, Remote Desktop
+and Android debugging let everyone in and then answer the first real question
+forever.
+
 A stats page on port 4040 shows who is stuck, what they tried, and how much
 time they lost.
 
@@ -17,6 +23,11 @@ console. Type the `http://`, because port 443 is a trap. So is port 80.
 - **Password:** the one from `secret.conf`, see below
 
 Open `/reset` on the same port to set all stats back to zero.
+
+The page shows **every login that bots try, passwords included, in plain text**,
+and the board saves them. If you or a visitor types a real password into a trap,
+it is on the page until you reset it. SSH, Telnet, FTP, PostgreSQL and Redis can
+show passwords. MySQL and VNC only ever send a scrambled form.
 
 ## Setting the password
 
