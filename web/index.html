@@ -32,6 +32,17 @@ li span:last-child{flex:none;color:var(--dim);font-variant-numeric:tabular-nums}
 #light i{width:.9rem;height:.9rem;border-radius:50%;border:1px solid var(--dim)}
 #light dt{font-weight:600}
 #light dd{margin:0}
+details{margin-top:2rem}
+summary{cursor:pointer;font-weight:700}
+#light{margin-top:.6rem}
+@media(min-width:56rem){
+body{max-width:84rem;padding:2rem 2.5rem 3rem}
+.hero{gap:.25rem 4rem}
+#now{font-size:7rem}
+.hero strong{font-size:2rem}
+#marks{height:9rem;gap:2px}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 3.5rem;align-items:start}
+}
 @media(prefers-reduced-motion:reduce){#marks i{transition:none}}
 </style>
 </head>
@@ -45,9 +56,23 @@ li span:last-child{flex:none;color:var(--dim);font-variant-numeric:tabular-nums}
 </div>
 <div id="marks" role="img" aria-label="One bar per stuck bot"></div>
 <p class="dim">One bar per stuck bot. It grows the longer the bot stays.</p>
+<div class="cols">
+<div>
 <h2>Traps</h2>
 <table><thead><tr><th>Trap</th><th>Stuck</th><th>Caught</th><th>Longest</th></tr></thead><tbody id="traps"></tbody></table>
-<h2>The light on the board</h2>
+<h2>Longest visits</h2>
+<ol id="top"></ol>
+</div>
+<div>
+<h2>Most tried passwords</h2>
+<p class="dim">Only well-known factory defaults are listed. Anything else is just counted.</p>
+<ol id="pass"></ol>
+<h2>Latest events</h2>
+<ol id="log"></ol>
+</div>
+</div>
+<details>
+<summary>What the light on the board means</summary>
 <dl id="light">
 <i style="background:#2fbf4f"></i><dt>Green</dt><dd>online, less than half full</dd>
 <i style="background:#f2cf1d"></i><dt>Yellow</dt><dd>at least half full</dd>
@@ -56,13 +81,7 @@ li span:last-child{flex:none;color:var(--dim);font-variant-numeric:tabular-nums}
 <i style="background:#fff"></i><dt>White flash</dt><dd>a bot typed a name or command</dd>
 <i style="background:#2f6fed"></i><dt>Blinking blue</dt><dd>no network address yet</dd>
 </dl>
-<h2>Longest visits</h2>
-<ol id="top"></ol>
-<h2>Most tried passwords</h2>
-<p class="dim">Only well-known factory defaults are listed. Anything else is just counted.</p>
-<ol id="pass"></ol>
-<h2>Latest events</h2>
-<ol id="log"></ol>
+</details>
 <p class="dim" id="state" role="status" style="margin-top:2rem">Loading…</p>
 <p style="margin-top:.6rem"><a href="https://github.com/timvisee/sinkr" rel="noreferrer">Source code on GitHub</a></p>
 <script>
@@ -80,7 +99,7 @@ function fill(id,rows,empty){$(id).replaceChildren(...(rows.length?rows:[row(emp
 function show(s){
   const name=t=>s.traps[t]?s.traps[t][0]:'?';
   $('now').textContent=s.now;
-  $('of').textContent=(s.now==1?'bot':'bots')+' stuck right now, room for '+s.max;
+  $('of').textContent=(s.now==1?'bot':'bots')+' stuck right now, of at most '+s.max+' at once';
   $('wasted').textContent=time(s.wasted);
   $('caught').textContent=s.caught;
   const marks=$('marks');
