@@ -121,7 +121,7 @@ void stats_clear(int64_t now);
 
 /* store.c */
 void store_init(void);
-bool store_read(void *data, size_t len);
+int store_read(void *data, size_t len);
 void store_write(const void *data, size_t len);
 
 struct json_cursor {

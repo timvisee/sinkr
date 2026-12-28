@@ -417,6 +417,9 @@ def restored():
     check(s["caught"] == old["caught"] == 4, f"caught survives: {s['caught']}")
     check(old["wasted"] - 16 <= s["wasted"] <= old["wasted"] and s["wasted"] > 0, f"wasted time survives: {old['wasted']} s, now {s['wasted']} s")
     check([t[4] for t in s["traps"]] == [t[4] for t in old["traps"]], "counts per trap survive")
+    totals = [[t[6] for t in x["traps"]] for x in (old, s)]
+    check(sum(totals[1]) > 0 and all(o - 5 <= n <= o for o, n in zip(*totals)) and abs(sum(totals[1]) - s["wasted"]) <= len(totals[1]),
+          f"total time per trap survives: {[t for t in totals[1] if t]}, together {s['wasted']} s")
     check(s["top"] == old["top"] and s["top"], f"longest visits survive: {s['top']}")
     check([e[1:] for e in s["log"]] == [e[1:] for e in old["log"]] and all(0 <= e[0] < 60 for e in s["log"]),
           f"events survive, newest {s['log'][0][0]} s ago")

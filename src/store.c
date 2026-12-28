@@ -41,9 +41,10 @@ void store_init(void)
 	}
 }
 
-bool store_read(void *data, size_t len)
+/* Returns the size of the saved record, or a negative number. */
+int store_read(void *data, size_t len)
 {
-	return ready && nvs_read(&fs, RECORD, data, len) == (ssize_t)len;
+	return ready ? nvs_read(&fs, RECORD, data, len) : -ENODEV;
 }
 
 void store_write(const void *data, size_t len)

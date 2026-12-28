@@ -33,6 +33,14 @@ one() {
 		head -c "$(stat -c %s "$2.flash")" /dev/urandom >"$2.flash"
 		run damaged "$2" || result=1
 	fi
+	if [ "$1" = limits ]; then
+		if grep -q "DHCPACK.* sinkr$" "$2.dhcp"; then
+			echo "limits: ok   DHCP server sees the name sinkr"
+		else
+			echo "limits: FAIL no host name in DHCP"
+			result=1
+		fi
+	fi
 	kill -0 $program 2>/dev/null || { echo "$1: FAIL the program died"; result=1; }
 	kill %1 $program 2>/dev/null
 	return $result

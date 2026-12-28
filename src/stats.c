@@ -58,6 +58,8 @@ static struct state {
 	uint32_t event_count;
 	uint32_t tried[ARRAY_SIZE(known)];
 	uint32_t tried_other;
+	/* Added later, so older saves end here. Only ever add fields at the end. */
+	int64_t trap_ms[TRAPS]; /* finished visits */
 } st BIG_TABLE;
 
 static void addr_text(const struct net_in6_addr *a, char *out)
@@ -145,6 +147,7 @@ void stats_left(const struct bot *b, int64_t now)
 
 	stats_log(LOG_LEFT, b, now, "");
 	st.wasted_ms += now - b->since;
+	st.trap_ms[b->trap] += now - b->since;
 	if (secs > st.longest[b->trap]) {
 		st.longest[b->trap] = secs;
 	}
@@ -191,6 +194,7 @@ static int head_item(char *buf, int64_t now)
 static int trap_item(char *buf, int t, int64_t now)
 {
 	uint32_t best = st.longest[t];
+	int64_t total = st.trap_ms[t];
 	int stuck = 0;
 
 	for (int i = 0; i < BOTS; i++) {
@@ -199,10 +203,12 @@ static int trap_item(char *buf, int t, int64_t now)
 
 			stuck++;
 			best = secs > best ? secs : best;
+			total += now - bots[i].since;
 		}
 	}
-	return snprintk(buf, ITEM_MAX, "[\"%s\",%u,%u,%d,%u,%u]", traps[t].name,
-			traps[t].port[0], traps[t].port[1], stuck, st.caught[t], best);
+	return snprintk(buf, ITEM_MAX, "[\"%s\",%u,%u,%d,%u,%u,%u]", traps[t].name,
+			traps[t].port[0], traps[t].port[1], stuck, st.caught[t], best,
+			(uint32_t)(total / 1000));
 }
 
 /*
@@ -309,7 +315,12 @@ size_t stats_json(struct json_cursor *c, char *buf, size_t size, int64_t now)
 
 void stats_load(void)
 {
-	if (!store_read(&st, sizeof(st)) || st.version != VERSION) {
+	int size;
+
+	memset(&st, 0, sizeof(st));
+	size = store_read(&st, sizeof(st));
+	if ((size != sizeof(st) && size != offsetof(struct state, trap_ms)) ||
+	    st.version != VERSION) {
 		memset(&st, 0, sizeof(st));
 		st.version = VERSION;
 		return;
@@ -335,6 +346,7 @@ static void save(int64_t now)
 			uint32_t secs = stuck_secs(&bots[i], now);
 
 			copy.wasted_ms += now - bots[i].since;
+			copy.trap_ms[bots[i].trap] += now - bots[i].since;
 			copy.longest[bots[i].trap] = MAX(copy.longest[bots[i].trap], secs);
 		}
 	}

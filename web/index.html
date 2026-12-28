@@ -26,7 +26,7 @@ th+th,td+td{padding-left:.6rem;white-space:nowrap}
 .dot{display:inline-block;width:.65rem;height:.65rem;margin-right:.5rem;border-radius:50%;border:1px solid var(--dim);opacity:.6}
 .dot[class*=" l"]{border:0;opacity:1;background:color-mix(in srgb,var(--live) var(--p),var(--bg))}
 .l1{--p:45%}.l2{--p:62%}.l3{--p:80%}.l4{--p:100%}
-@media(max-width:30rem){table{font-size:.875rem}th{font-size:.8125rem}}
+@media(max-width:30rem){table{font-size:.8125rem}td small{display:none}td{white-space:nowrap}th{font-size:.75rem}th+th,td+td{padding-left:.35rem}.dot{margin-right:.35rem}}
 th:first-child,td:first-child{text-align:left}
 small{color:var(--dim)}
 ol{list-style:none;margin:0;padding:0}
@@ -57,7 +57,7 @@ body{max-width:112rem;padding:1.25rem 2.5rem;font-size:.9375rem}
 #marks{height:6rem}
 h2{margin-top:1.25rem}
 td,li{padding-block:.2rem}
-.cols{grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr) minmax(0,1.5fr);gap:0 3rem}
+.cols{grid-template-columns:minmax(0,1.25fr) minmax(0,.9fr) minmax(0,1.4fr);gap:0 3rem}
 .events{grid-column:auto}
 footer{grid-template-columns:auto 1fr auto;gap:0 3rem;margin-top:1rem}
 }
@@ -82,7 +82,7 @@ footer{grid-template-columns:auto 1fr auto;gap:0 3rem;margin-top:1rem}
 <div class="cols">
 <div>
 <h2>Traps</h2>
-<table><thead><tr><th>Trap</th><th>Stuck</th><th>Caught</th><th>Longest</th></tr></thead><tbody id="traps"></tbody></table>
+<table><thead><tr><th>Trap</th><th>Stuck</th><th>Caught</th><th>Longest</th><th>Total</th></tr></thead><tbody id="traps"></tbody></table>
 </div>
 <div>
 <h2>Longest visits</h2>
@@ -121,6 +121,8 @@ function time(s){
   if(h<24)return h+' h '+m%60+' min';
   return d+' d '+h%24+' h';
 }
+// For narrow columns: 7h 18m
+function brief(s){return s?time(s).replace(/ (d|h|min|s)\b/g,(m,u)=>u[0]):'–'}
 function row(left,right){const li=el('li');li.append(el('span',left),el('span',right));return li}
 function fill(id,rows,empty){$(id).replaceChildren(...(rows.length?rows:[row(empty,'')]))}
 function show(s){
@@ -143,7 +145,7 @@ function show(s){
     // Greener with more bots: 1, 2 to 4, 5 to 9, 10 or more.
     first.append(el('i',null,'dot'+(n?' l'+(n<2?1:n<5?2:n<10?3:4):'')),t[0]+' ');
     first.append(el('small',t[2]?t[1]+', '+t[2]:t[1]));
-    tr.append(first,el('td',t[3]),el('td',t[4]),el('td',t[5]?time(t[5]):'–'));
+    tr.append(first,el('td',t[3]),el('td',t[4]),el('td',brief(t[5])),el('td',brief(t[6])));
     return tr;
   }));
   fill('top',s.top.map(t=>row(name(t[0])+' from '+t[1],time(t[2]))),'No finished visits yet');
@@ -159,8 +161,19 @@ function show(s){
       :addr+' got stuck in '+name(trap)+(detail?', asking for '+detail:'');
     return row(text,time(ago)+' ago');
   }),'Nothing yet');
-  $('state').textContent='Live, updates every 3 seconds. Board running for '+time(s.up)+'. '+s.away+' turned away because the trap or their share of it was full.';
+  $('state').textContent='Live. Board running for '+time(s.up)+'. '+s.away+' turned away because the trap or their share of it was full.';
 }
+// The board is asked every 3 seconds. In between, the seconds count along here.
+let last=null,since=0;
+function count(){
+  if(!last)return;
+  const d=Math.floor((performance.now()-since)/1000);
+  const bots=last.bots.map(b=>[b[0],b[1],b[2]+d,b[3]]);
+  show({...last,bots,up:last.up+d,wasted:last.wasted+last.now*d,
+    traps:last.traps.map((t,i)=>[...t.slice(0,5),Math.max(t[5],...bots.filter(b=>b[1]==i).map(b=>b[2])),t[6]+t[3]*d]),
+    log:last.log.map(e=>[e[0]+d,...e.slice(1)])});
+}
+setInterval(count,1000);
 let timer,busy=false;
 async function tick(){
   if(busy)return;
@@ -169,8 +182,11 @@ async function tick(){
   const stop=new AbortController(),t=setTimeout(()=>stop.abort(),8000);
   try{
     const r=await fetch(location.origin+'/stats.json',{signal:stop.signal,cache:'no-store'});
-    show(await r.json());
+    last=await r.json();
+    since=performance.now();
+    count();
   }catch(e){
+    last=null;
     $('state').textContent='No answer from the board. Trying again.';
   }
   clearTimeout(t);
