@@ -77,6 +77,18 @@ def wait_for(what, seconds):
     return None
 
 
+def ftp_session():
+    f = ftplib.FTP(a.host)
+    f.login("root", GOOD)
+    f.retrlines("LIST")
+
+
+def mail_session():
+    m = smtplib.SMTP(a.host)
+    m.login("root", GOOD)
+    m.sendmail("me@example.com", ["you@example.com"], "hello")
+
+
 def protocols():
     got, threads = {}, []
 
@@ -109,7 +121,7 @@ def protocols():
         "curl https": ["curl", "-sk", "-o", "/dev/null", f"https://{a.host}/"],
         "curl 8080": ["curl", "-s", "-o", "/dev/null", f"http://{a.host}:8080/admin.php"],
     }
-    for name, make in {"ftplib": lambda: ftplib.FTP(a.host), "smtplib": lambda: smtplib.SMTP(a.host)}.items():
+    for name, make in {"ftplib": ftp_session, "smtplib": mail_session}.items():
         t = threading.Thread(target=make, daemon=True, name=name)
         threads.append(t)
     procs = {n: subprocess.Popen(c, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for n, c in clients.items()}
@@ -136,7 +148,7 @@ def protocols():
     check(got[3306][0].startswith(b"\x4e\0\0\0\x0a5.7") and got[3306][0][82:].startswith(b"\1\0\0"), "MySQL greeting, silent client gets more")
     check(got[6379][0].startswith(b"$536870912\r\n"), "Redis header")
     check(got[5900][0].startswith(b"RFB 003.008\n"), "VNC version")
-    check(got[21][0].startswith(b"220-") and got[25][0].startswith(b"220-"), "FTP and SMTP lines")
+    check(got[21][0].startswith(b"220") and b"\r\n220-" in got[25][0], "FTP and SMTP lines")
     check(got[5432][0][:1] == b"N", "PostgreSQL traps silent clients too")
     check(b"200 OK" in got[8080][0] and got[8080][0].count(b"<p>") > 3, "endless web page")
 
@@ -213,6 +225,70 @@ def telnet():
     many.sendall(b"".join(b"root\r\nmany%d\r\n" % i for i in range(3)) + b"id\r\n" * 60)
     time.sleep(1)
     check(is_open(many) and stats()["ran"][0] == ["id", 30], f"no more than 30 commands per bot: {stats()['ran'][0]}")
+
+
+def lines():
+    def say(s, line, want):
+        s.sendall(line + b"\r\n")
+        got = until(s, want, 6)
+        check(want in got, f"{line.decode()[:40]!r} gets {got[:50]}")
+
+    kinds = {True: [], False: []}
+    for n in range(40):
+        s = connect(21, source(n // 4))
+        kinds[until(s, b"\n", 5).startswith(b"220 ")].append(s)
+    talks, greets = len(kinds[True]), len(kinds[False])
+    check(8 <= talks <= 32, f"FTP: {talks} talk, {greets} get the endless greeting")
+    f = kinds[True][0]
+    say(f, b"USER bob", b"331 ")
+    say(f, b"PASS " + BAD[0].encode(), b"\r\n")
+    say(f, b"USER root", b"331 ")
+    say(f, b"PASS " + GOOD.encode(), b"230 ")
+    say(f, b"SYST", b"215 ")
+    say(f, b"STOR x.php", b"150-")
+    f.sendall(b"DELE index.html\r\n")
+    q = kinds[True][1]
+    say(q, b"QUIT", b"221-")
+
+    m = connect(25, source(50))
+    until(m, b"220 ")
+    b64 = base64.b64encode
+    say(m, b"EHLO spam", b"250 8BITMIME")
+    say(m, b"AUTH LOGIN", b"334 VXNlcm5hbWU6")
+    say(m, b64(b"info@x"), b"334 UGFzc3dvcmQ6")
+    say(m, b64(b"mail<pw>"), b"\r\n")
+    say(m, b"AUTH PLAIN " + b64(b"\0root\0" + GOOD.encode()), b"235 ")
+    say(m, b"AUTH PLAIN !!!", b"530 ")
+    say(m, b"MAIL FROM:<a@b.c>", b"250 ")
+    say(m, b"DATA", b"354-")
+
+    w = connect(8080, source(51))
+    w.sendall(b"POST /login.cgi HTTP/1.1\r\nAuthorization: Basic " + b64(b"admin:p%s w0rd") + b"\r\nContent-Length: 19\r\n\r\n")
+    time.sleep(0.3)
+    w.sendall(b"user=admin&pass=1234")
+    page = connect(a.page, source(52))
+    page.sendall(b"GET /typo HTTP/1.1\r\nAuthorization: Basic " + b64(b"sinkr:secret-typo") + b"\r\n\r\n")
+    long = connect(80, source(53))
+    long.sendall(b"PROPFINDXYZ /" + b"a" * 300 + b" HTTP/1.1\r\nAuthorization: Basic " + b64(b"u" * 300) + b"\r\n\r\n" + b"z" * 3000)
+    r = connect(6379, source(54))
+    r.sendall(b"GET / HTTP/1.1\r\nHost: x\r\nAccept: */*\r\n\r\n")
+    for port, n in (6379, 55), (23, 56), (21, 57), (25, 58):
+        j = connect(port, source(n))
+        j.sendall(bytes(range(128, 250)) + b"\r\n" + bytes(range(1, 9)) + b"\r\n")
+        kinds[True].append(j)
+    time.sleep(3)
+    s = stats()
+    everything = json.dumps(s)
+    check(typed(0, 3) == [("bob", BAD[0]), ("root", GOOD)] and typed(2, 3) == ["SYST", "STOR x.php", "DELE index.html"], f"FTP logged: {typed(0, 3)} {typed(2, 3)}")
+    check(typed(0, 4) == [("info@x", "mail<pw>"), ("root", GOOD)] and typed(2, 4) == ["EHLO spam", "MAIL FROM:<a@b.c>", "DATA"], f"Email logged: {typed(0, 4)} {typed(2, 4)}")
+    check(typed(0, 2) == [("admin", "p%s w0rd")] and "POST /login.cgi user=admin&pass=1234" in typed(2, 2), f"Web login and form logged: {typed(0, 2)} {typed(2, 2)}")
+    check(b"200 OK" in until(w, b"200 OK"), "then the endless page")
+    check("secret-typo" not in everything, "a login on the stats page is never logged")
+    check(typed(2, 6) == ["GET / HTTP/1.1"], f"HTTP on the Redis port is one line: {typed(2, 6)}")
+    check("????" not in everything, "binary data is left out")
+    held = [f, q, m, w, page, long, r]
+    time.sleep(10)
+    check(all(is_open(x) for x in held), "all of them still held")
 
 
 def ssh_run(password, *args, src=None, seconds=20, extra=(), stdin=subprocess.DEVNULL):

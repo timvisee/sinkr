@@ -38,10 +38,14 @@ struct http {
 	uint8_t header_pos;  /* how much of "user-agent:" this header line matches */
 	uint8_t agent_len;
 	char agent[AGENT_MAX]; /* filtered as well */
+	char method[8];
+	uint8_t login_pos;     /* the same for "authorization: basic ", then the length of login */
+	char login[36];        /* base64, only the first part of a long one */
 	uint8_t auth_pos;      /* how much of the right password line this one matches */
 	bool auth;             /* the right password was sent */
 };
 
+#define COMMANDS_PER_BOT 30 /* that we answer or log */
 #define USER_MAX 24
 #define TYPED_MAX 128
 
@@ -60,6 +64,7 @@ struct bot {
 	bool logged;
 	bool heard; /* it said something */
 	bool dead;  /* sending failed, hang up */
+	bool dull;  /* nothing worth logging follows */
 	uint8_t phase;
 	uint8_t iac;
 	bool last_cr;
@@ -104,9 +109,13 @@ extern const struct trap traps[TRAPS];
 char clean_char(uint8_t c);
 size_t put_str(uint8_t *out, const char *s);
 size_t put_random(uint8_t *out);
+size_t put_hex(uint8_t *out, size_t min, size_t max);
+/* Returns the length, 0 if it is not base64. The text gets a zero at the end. */
+size_t unbase64(const char *in, char *out, size_t size);
 size_t banner_next(struct bot *b, uint8_t *out, int64_t now);
 void http_init(void);
-void http_feed(struct http *h, const uint8_t *in, size_t len);
+/* Returns how many bytes belong to the request. A form may follow. */
+size_t http_feed(struct http *h, const uint8_t *in, size_t len);
 
 /* talk.c */
 void redis_input(struct bot *b, const uint8_t *in, size_t len, int64_t now);
@@ -119,6 +128,10 @@ void vnc_input(struct bot *b, const uint8_t *in, size_t len, int64_t now);
 size_t vnc_next(struct bot *b, uint8_t *out, int64_t now);
 void rdp_input(struct bot *b, const uint8_t *in, size_t len, int64_t now);
 size_t rdp_next(struct bot *b, uint8_t *out, int64_t now);
+void ftp_input(struct bot *b, const uint8_t *in, size_t len, int64_t now);
+size_t ftp_next(struct bot *b, uint8_t *out, int64_t now);
+void smtp_input(struct bot *b, const uint8_t *in, size_t len, int64_t now);
+size_t smtp_next(struct bot *b, uint8_t *out, int64_t now);
 void adb_input(struct bot *b, const uint8_t *in, size_t len, int64_t now);
 size_t adb_next(struct bot *b, uint8_t *out, int64_t now);
 
@@ -137,6 +150,8 @@ size_t shell_next(struct bot *b, char *out);
 /* main.c */
 /* Sends right away, from an input function. Marks the bot dead if not all of it fits. */
 void bot_send(struct bot *b, const void *data, size_t len, int64_t now);
+/* Puts the catch in the log, once. b->http is free for other use after that. */
+void log_catch(struct bot *b, int64_t now);
 
 /* lights.c */
 void lights_init(void);

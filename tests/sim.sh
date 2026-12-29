@@ -4,7 +4,7 @@
 # Usage: sim.sh path/to/zephyr.exe [group...]
 exe=$(realpath "$1"); shift
 here=$(dirname "$(realpath "$0")")
-groups=${*:-protocols telnet ssh talk limits load vanish silent garbage ipv6 lights persist}
+groups=${*:-protocols telnet lines ssh talk limits load vanish silent garbage ipv6 lights persist}
 
 run() {
 	seed=-seed-random

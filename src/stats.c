@@ -102,6 +102,17 @@ char typed_char(uint8_t c)
 	return c >= ' ' && c <= '~' ? c : '?';
 }
 
+/* Binary data, such as an attempt to start encryption. It says nothing to people. */
+static bool junk(const char *text)
+{
+	size_t n = 0, bad = 0;
+
+	for (; text[n] != 0; n++) {
+		bad += text[n] == '?';
+	}
+	return bad > 2 && bad * 4 > n;
+}
+
 static struct typed_event *typed_add(const struct bot *b, int64_t now, enum typed_kind kind)
 {
 	struct typed_event *e = &typed.events[typed.count++ % TYPED];
@@ -117,10 +128,14 @@ static struct typed_event *typed_add(const struct bot *b, int64_t now, enum type
 
 void typed_login(const struct bot *b, int64_t now, const char *user, const char *pass)
 {
-	struct typed_event *e = typed_add(b, now, TYPED_LOGIN);
+	struct typed_event *e;
 	struct tried *slot = &counts.pass[0];
 	char text[sizeof(slot->text)];
 
+	if (junk(user) || junk(pass)) {
+		return;
+	}
+	e = typed_add(b, now, TYPED_LOGIN);
 	snprintk(e->user, sizeof(e->user), "%s", user);
 	snprintk(e->text, sizeof(e->text), "%s", pass);
 
@@ -148,17 +163,25 @@ void typed_login(const struct bot *b, int64_t now, const char *user, const char 
 
 void typed_name(const struct bot *b, int64_t now, const char *name)
 {
-	struct typed_event *e = typed_add(b, now, TYPED_NAME);
+	struct typed_event *e;
 
+	if (junk(name)) {
+		return;
+	}
+	e = typed_add(b, now, TYPED_NAME);
 	snprintk(e->user, sizeof(e->user), "%s", name);
 }
 
 void typed_command(const struct bot *b, int64_t now, const char *line)
 {
-	struct typed_event *e = typed_add(b, now, TYPED_COMMAND);
+	struct typed_event *e;
 	struct ran *slot = &runs.ran[0];
 	char text[sizeof(slot->text)];
 
+	if (junk(line)) {
+		return;
+	}
+	e = typed_add(b, now, TYPED_COMMAND);
 	snprintk(e->text, sizeof(e->text), "%s", line);
 
 	runs.commands++;
@@ -519,6 +542,18 @@ void stats_load(void)
 		st.events[i].at = -st.events[i].at;
 	}
 	printk("Stats restored: %u caught\n", st.caught_total);
+
+	/* Older versions also saved binary data. */
+	for (int i = 0; i < PASSWORDS; i++) {
+		if (junk(counts.pass[i].text) || junk(counts.pass[i].user)) {
+			memset(&counts.pass[i], 0, sizeof(counts.pass[i]));
+		}
+	}
+	for (int i = 0; i < COMMANDS; i++) {
+		if (junk(runs.ran[i].text)) {
+			memset(&runs.ran[i], 0, sizeof(runs.ran[i]));
+		}
+	}
 }
 
 static void save(int64_t now, bool always)

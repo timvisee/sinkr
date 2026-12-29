@@ -4,12 +4,13 @@
 #include <zephyr/sys/base64.h>
 #include <zephyr/kernel.h>
 #include <zephyr/random/random.h>
+#include <zephyr/sys/printk.h>
 
 #include "sinkr.h"
 
 #define HTTP_WAIT_MS 5000
 #define NOP_EVERY_MS 20000
-#define COMMANDS_PER_BOT 30
+#define FORM_WAIT_MS 1500 /* a form often comes in a second packet */
 
 static uint8_t lower(uint8_t c)
 {
@@ -25,7 +26,7 @@ char clean_char(uint8_t c)
 }
 
 /* Lower-case hex, so a line can never start with "SSH-". */
-static size_t put_hex(uint8_t *out, size_t min, size_t max)
+size_t put_hex(uint8_t *out, size_t min, size_t max)
 {
 	size_t n = min + sys_rand32_get() % (max - min + 1);
 
@@ -40,6 +41,18 @@ size_t put_str(uint8_t *out, const char *s)
 	size_t n = strlen(s);
 
 	memcpy(out, s, n);
+	return n;
+}
+
+size_t unbase64(const char *in, char *out, size_t size)
+{
+	size_t n = 0;
+
+	if (base64_decode((uint8_t *)out, size - 1, &n, (const uint8_t *)in,
+			  strlen(in) & ~3) != 0) {
+		n = 0;
+	}
+	out[n] = 0;
 	return n;
 }
 
@@ -58,15 +71,6 @@ size_t banner_next(struct bot *b, uint8_t *out, int64_t now)
 {
 	size_t n = put_hex(out, 4, 24);
 
-	return n + put_str(out + n, "\r\n");
-}
-
-/* FTP and SMTP: "220-" promises another line. */
-static size_t greeting_next(struct bot *b, uint8_t *out, int64_t now)
-{
-	size_t n = put_str(out, "220-");
-
-	n += put_hex(out + n, 4, 24);
 	return n + put_str(out + n, "\r\n");
 }
 
@@ -105,25 +109,6 @@ static size_t trickle_next(struct bot *b, uint8_t *out, int64_t now)
 static const uint8_t tls_hello[] = {0x16, 0x03, 0x03, 0x40, 0x00, 0x02, 0x00, 0x3f, 0xfc, 0x03, 0x03};
 /* 128 KB, the most that old clients accept, then an SMB2 header */
 static const uint8_t smb_hello[] = {0x00, 0x01, 0xff, 0xff, 0xfe, 'S', 'M', 'B', 0x40, 0x00};
-/* FTP never gets to ask for a login, but some bots send one anyway. */
-static void ftp_input(struct bot *b, const uint8_t *in, size_t len, int64_t now)
-{
-	struct typed *t = &b->typed;
-
-	for (size_t i = 0; i < len; i++) {
-		if (!typed_feed(b, in[i])) {
-			continue;
-		}
-		if (strncmp(t->text, "USER ", 5) == 0) {
-			strncpy(t->user, t->text + 5, sizeof(t->user) - 1);
-		} else if (strncmp(t->text, "PASS ", 5) == 0) {
-			typed_login(b, now, t->user, t->text + 5);
-		} else if (t->text[0] != 0 && b->commands < COMMANDS_PER_BOT) {
-			b->commands++;
-			typed_command(b, now, t->text);
-		}
-	}
-}
 
 /* Telnet */
 
@@ -238,7 +223,7 @@ static void telnet_input(struct bot *b, const uint8_t *in, size_t len, int64_t n
 
 /*
  * The one header line that opens the stats page. Requests are compared with it
- * byte by byte, so a password someone sends is never stored.
+ * byte by byte. Logins are only logged by the traps, never on the stats page.
  */
 #define AUTH_NAME "authorization: basic "
 #define AUTH_USER "sinkr:"
@@ -257,6 +242,24 @@ void http_init(void)
 	auth_len = strlen(AUTH_NAME) + n;
 }
 
+static void login_feed(struct http *h, uint8_t c)
+{
+	const uint8_t start = sizeof(AUTH_NAME) - 1;
+	uint8_t n = h->login_pos;
+
+	if (c == '\n') {
+		h->login_pos = 0;
+	} else if (n < start) {
+		h->login_pos = lower(c) == (uint8_t)AUTH_NAME[n] ? n + 1 : 255;
+	} else if (n < start + sizeof(h->login) - 1 && c > ' ') {
+		h->login[n - start] = c;
+		h->login[n - start + 1] = 0;
+		h->login_pos++;
+	} else {
+		h->login_pos = 255;
+	}
+}
+
 static void auth_feed(struct http *h, uint8_t c)
 {
 	if (c == '\r' || c == '\n') {
@@ -272,17 +275,20 @@ static void auth_feed(struct http *h, uint8_t c)
 	}
 }
 
-void http_feed(struct http *h, const uint8_t *in, size_t len)
+size_t http_feed(struct http *h, const uint8_t *in, size_t len)
 {
 	static const char get[] = "GET ";
 	static const char agent[] = "user-agent:";
 	enum { METHOD, PATH, REST };
 
+	size_t i;
+
 	h->total += len;
-	for (size_t i = 0; i < len && !h->done; i++) {
+	for (i = 0; i < len && !h->done; i++) {
 		uint8_t c = in[i];
 
 		auth_feed(h, c);
+		login_feed(h, c);
 		if (c == '\n') {
 			h->newlines++;
 			h->state = REST;
@@ -296,6 +302,9 @@ void http_feed(struct http *h, const uint8_t *in, size_t len)
 		if (h->state == METHOD) {
 			if (h->method_len >= 4 || c != get[h->method_len]) {
 				h->not_get = true;
+			}
+			if (h->method_len < sizeof(h->method) - 1 && c != ' ') {
+				h->method[h->method_len] = clean_char(c);
 			}
 			if (h->method_len < 255) {
 				h->method_len++;
@@ -324,17 +333,20 @@ void http_feed(struct http *h, const uint8_t *in, size_t len)
 	}
 	h->path[h->len] = 0;
 	h->agent[h->agent_len] = 0;
+	return i;
 }
 
+/* step: 0 waits for the request, 1 for a form, 2 sends the endless page */
 static size_t web_next(struct bot *b, uint8_t *out, int64_t now)
 {
 	size_t n;
 
-	if (b->step == 0) {
-		if (!b->http.done && now - b->since < HTTP_WAIT_MS) {
-			return 0;
+	if (b->step < 2) {
+		if (b->step == 1 && b->typed.len > 0) {
+			b->typed.text[b->typed.len] = 0;
+			typed_command(b, now, b->typed.text);
 		}
-		b->step = 1;
+		b->step = 2;
 		return put_str(out, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n"
 				    "Connection: close\r\n\r\n"
 				    "<!DOCTYPE html>\n<html><head><title>Index</title></head><body>\n");
@@ -344,12 +356,49 @@ static size_t web_next(struct bot *b, uint8_t *out, int64_t now)
 	return n + put_str(out + n, "</p>\n");
 }
 
+/* The request is complete. Logs it, and makes room for a form that may follow. */
+static void web_request(struct bot *b, int64_t now)
+{
+	struct http h = b->http;
+	struct typed *t = &b->typed;
+	char login[sizeof(h.login)];
+	char *pass;
+
+	log_catch(b, now);
+	h.login[sizeof(h.login) - 1] = 0;
+	if (h.login[0] != 0 && unbase64(h.login, login, sizeof(login)) > 0) {
+		for (char *c = login; *c != 0; c++) {
+			*c = typed_char(*c);
+		}
+		pass = strchr(login, ':');
+		if (pass != NULL) {
+			*pass++ = 0;
+			typed_login(b, now, login, pass);
+		}
+	}
+	memset(t, 0, sizeof(*t));
+	b->step = 1;
+	b->next = now;
+	if (h.not_get) {
+		t->len = snprintk(t->text, sizeof(t->text), "%s %s ", h.method, h.path);
+		b->next = now + FORM_WAIT_MS;
+	}
+}
+
 static void web_input(struct bot *b, const uint8_t *in, size_t len, int64_t now)
 {
-	if (!b->http.done) {
-		http_feed(&b->http, in, len);
+	struct typed *t = &b->typed;
+	size_t used = 0;
+
+	if (b->step == 0 && !b->http.done) {
+		used = http_feed(&b->http, in, len);
 		if (b->http.done) {
-			b->next = now;
+			web_request(b, now);
+		}
+	}
+	if (b->step == 1 && t->len > 0) {
+		for (; used < len && t->len < sizeof(t->text) - 1; used++) {
+			t->text[t->len++] = typed_char(in[used]);
 		}
 	}
 }
@@ -360,8 +409,8 @@ const struct trap traps[TRAPS] = {
 	[T_SSH] = {"SSH", {22, 2222}, 8000, ssh_next, ssh_input, .gone = ssh_gone},
 	[T_TELNET] = {"Telnet", {23, 2323}, 1500, telnet_next, telnet_input},
 	[T_WEB] = {"Web", {80, 8080}, 5000, web_next, web_input, .http = true},
-	[T_FTP] = {"FTP", {21}, 8000, greeting_next, ftp_input},
-	[T_SMTP] = {"Email", {25}, 8000, greeting_next},
+	[T_FTP] = {"FTP", {21}, 8000, ftp_next, ftp_input},
+	[T_SMTP] = {"Email", {25}, 8000, smtp_next, smtp_input},
 	[T_MYSQL] = {"MySQL", {3306}, 5000, mysql_next, mysql_input},
 	[T_REDIS] = {"Redis", {6379}, 5000, redis_next, redis_input},
 	[T_VNC] = {"VNC", {5900}, 8000, vnc_next, vnc_input},

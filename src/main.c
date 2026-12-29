@@ -222,7 +222,7 @@ static struct bot *add_bot(int fd, uint8_t trap, const struct net_in6_addr *addr
 	return slot;
 }
 
-static void log_catch(struct bot *b, int64_t now)
+void log_catch(struct bot *b, int64_t now)
 {
 	static const char browser[] = "Mozilla/5.0 ";
 	const char *agent = b->http.agent;

@@ -50,6 +50,252 @@ static bool silent(const struct bot *b, int64_t now)
 	return !b->heard && now - b->since >= SILENT_MS;
 }
 
+/* Some bots try HTTP on every port. The first line says enough. */
+static bool is_http(const char *line)
+{
+	return strstr(line, " HTTP/1.") != NULL;
+}
+
+/*
+ * FTP and Email. Both answer each line with a number and a text, and a dash
+ * after the number promises another line. So every end is an endless answer.
+ * queue keeps the answers owed, four bits each.
+ */
+
+enum { L_END, L_OK, L_WELCOME, L_REFUSED, L_NEED_PASS, L_SYSTEM, L_PWD, L_NO_TLS,
+       L_EHLO, L_ASK_USER, L_ASK_PASS, L_ASK, L_MAIL_IN };
+
+static const char *const lines[] = {
+	[L_WELCOME] = "230 Login successful.\r\n",
+	[L_REFUSED] = "530 Login incorrect.\r\n",
+	[L_NEED_PASS] = "331 Please specify the password.\r\n",
+	[L_SYSTEM] = "215 UNIX Type: L8\r\n",
+	[L_PWD] = "257 \"/\" is the current directory\r\n",
+	[L_NO_TLS] = "502 Command not implemented.\r\n",
+	[L_EHLO] = "250-mail\r\n250-SIZE 10240000\r\n250-AUTH PLAIN LOGIN\r\n250 8BITMIME\r\n",
+	[L_ASK_USER] = "334 VXNlcm5hbWU6\r\n",
+	[L_ASK_PASS] = "334 UGFzc3dvcmQ6\r\n",
+	[L_ASK] = "334 \r\n",
+	[L_MAIL_IN] = "235 2.7.0 Authentication successful\r\n",
+};
+
+static void set_user(struct bot *b, const char *name)
+{
+	size_t n = strlen(name);
+
+	n = n < USER_MAX ? n : USER_MAX - 1;
+	memmove(b->typed.user, name, n);
+	b->typed.user[n] = 0;
+}
+
+/* What to say next. L_END: the answer with this number never ends. */
+static void owe_line(struct bot *b, int64_t now, uint32_t line, uint32_t number)
+{
+	if (b->shell == SHELL_BUSY || b->owed >= 8 || b->number != 0) {
+		return; /* already at the last one */
+	}
+	b->queue &= ~(15u << (4 * b->owed));
+	b->queue |= line << (4 * b->owed);
+	if (line == L_END) {
+		b->number = number;
+	}
+	if (b->owed++ == 0) {
+		b->next = now + 500;
+	}
+}
+
+static size_t line_next(struct bot *b, uint8_t *out, int64_t now, const char *hello, bool talk)
+{
+	uint32_t line = L_END;
+	size_t n;
+
+	if (b->step == 0) {
+		b->step = 1;
+		if (talk) {
+			b->pace = 1000;
+			return put_str(out, hello);
+		}
+		b->number = 220;
+		b->shell = SHELL_BUSY;
+	}
+	if (b->shell != SHELL_BUSY) {
+		b->pace = 500;
+		if (b->owed > 0) {
+			line = b->queue & 15;
+			b->queue >>= 4;
+			b->owed--;
+		} else if (now - b->last_tx < SILENT_MS) {
+			return 0;
+		}
+		if (line == L_OK) {
+			return put_str(out, b->trap == T_FTP ? "200 OK\r\n" : "250 2.0.0 Ok\r\n");
+		}
+		if (line != L_END) {
+			return put_str(out, lines[line]);
+		}
+		b->number = b->number != 0 ? b->number : 220;
+		b->shell = SHELL_BUSY;
+		b->pace = 0;
+	}
+	n = snprintk((char *)out, 8, "%u-", b->number);
+	n += put_hex(out + n, 4, 24);
+	return n + put_str(out + n, "\r\n");
+}
+
+size_t ftp_next(struct bot *b, uint8_t *out, int64_t now)
+{
+	return line_next(b, out, now, "220 (vsFTPd 3.0.3)\r\n",
+			 sys_rand32_get() % 100 < CONFIG_SINKR_FTP_TALK_PERCENT);
+}
+
+size_t smtp_next(struct bot *b, uint8_t *out, int64_t now)
+{
+	return line_next(b, out, now, "220 mail ESMTP Postfix\r\n", true);
+}
+
+/* Logs a command. False when this bot sent more than enough. */
+static bool line_command(struct bot *b, int64_t now, const char *line)
+{
+	if (b->commands >= COMMANDS_PER_BOT) {
+		return false;
+	}
+	b->commands++;
+	typed_command(b, now, line);
+	return true;
+}
+
+static void ftp_line(struct bot *b, int64_t now)
+{
+	static const struct {
+		const char *word;
+		uint8_t line;
+		uint16_t number;
+	} answers[] = {
+		{"syst", L_SYSTEM, 0}, {"pwd", L_PWD, 0},     {"xpwd", L_PWD, 0},
+		{"auth", L_NO_TLS, 0}, {"feat", L_NO_TLS, 0}, {"pasv", L_END, 227},
+		{"epsv", L_END, 229},  {"list", L_END, 150},  {"nlst", L_END, 150},
+		{"mlsd", L_END, 150},  {"retr", L_END, 150},  {"stor", L_END, 150},
+		{"stat", L_END, 211},  {"help", L_END, 214},  {"site", L_END, 200},
+		{"cwd", L_OK, 0},      {"mkd", L_END, 257},   {"dele", L_END, 250},
+	};
+	struct typed *t = &b->typed;
+	uint32_t line = L_OK, number = 0;
+
+	if (starts(t->text, "user ")) {
+		set_user(b, t->text + 5);
+		owe_line(b, now, L_NEED_PASS, 0);
+	} else if (starts(t->text, "pass ")) {
+		owe_line(b, now, shell_login(b, now, t->user, t->text + 5) ? L_WELCOME : L_REFUSED, 0);
+	} else if (starts(t->text, "quit")) {
+		owe_line(b, now, L_END, 221);
+	} else if (line_command(b, now, t->text)) {
+		for (size_t i = 0; i < ARRAY_SIZE(answers); i++) {
+			if (starts(t->text, answers[i].word)) {
+				line = answers[i].line;
+				number = answers[i].number;
+			}
+		}
+		owe_line(b, now, line, number);
+	}
+}
+
+/* Email logins come in base64: in one piece (user and password after zeros), or in two. */
+enum { MAIL_COMMAND, MAIL_PLAIN, MAIL_USER, MAIL_PASS };
+
+static void smtp_login(struct bot *b, int64_t now, const char *text)
+{
+	char plain[TYPED_MAX * 3 / 4 + 1];
+	const char *pass = plain;
+	size_t n = unbase64(text, plain, sizeof(plain)), parts = 0;
+
+	for (size_t i = 0; i < n; i++) {
+		if (plain[i] != 0) {
+			plain[i] = typed_char(plain[i]);
+		} else if (b->phase == MAIL_PLAIN && parts++ < 2) {
+			if (parts == 1) {
+				set_user(b, plain + i + 1);
+			} else {
+				pass = plain + i + 1;
+			}
+		}
+	}
+	if (b->phase == MAIL_USER) {
+		set_user(b, plain);
+		b->phase = MAIL_PASS;
+		owe_line(b, now, L_ASK_PASS, 0);
+		return;
+	}
+	b->phase = MAIL_COMMAND;
+	if (n == 0) { /* not a login at all */
+		owe_line(b, now, L_REFUSED, 0);
+		return;
+	}
+	owe_line(b, now, shell_login(b, now, b->typed.user, pass) ? L_MAIL_IN : L_REFUSED, 0);
+}
+
+static void smtp_line(struct bot *b, int64_t now)
+{
+	char *text = b->typed.text;
+
+	if (b->phase != MAIL_COMMAND) {
+		smtp_login(b, now, text);
+	} else if (starts(text, "auth plain")) {
+		b->phase = MAIL_PLAIN;
+		if (text[10] == ' ' && text[11] != 0) {
+			smtp_login(b, now, text + 11);
+		} else {
+			owe_line(b, now, L_ASK, 0);
+		}
+	} else if (starts(text, "auth login")) {
+		b->phase = MAIL_USER;
+		if (text[10] == ' ' && text[11] != 0) {
+			smtp_login(b, now, text + 11);
+		} else {
+			owe_line(b, now, L_ASK_USER, 0);
+		}
+	} else if (starts(text, "quit")) {
+		owe_line(b, now, L_END, 221);
+	} else if (line_command(b, now, text)) {
+		if (starts(text, "ehlo")) {
+			owe_line(b, now, L_EHLO, 0);
+		} else if (starts(text, "data")) {
+			owe_line(b, now, L_END, 354); /* so there is never a mail to pass on */
+		} else if (starts(text, "starttls") || starts(text, "auth")) {
+			owe_line(b, now, L_NO_TLS, 0);
+		} else {
+			owe_line(b, now, L_OK, 0);
+		}
+	}
+}
+
+static void line_input(struct bot *b, const uint8_t *in, size_t len, int64_t now)
+{
+	for (size_t i = 0; i < len && !b->dull; i++) {
+		if (!typed_feed(b, in[i]) || b->typed.text[0] == 0) {
+			continue;
+		}
+		if (is_http(b->typed.text)) {
+			line_command(b, now, b->typed.text);
+			owe_line(b, now, L_END, 500);
+			b->dull = true;
+		} else if (b->trap == T_FTP) {
+			ftp_line(b, now);
+		} else {
+			smtp_line(b, now);
+		}
+	}
+}
+
+void ftp_input(struct bot *b, const uint8_t *in, size_t len, int64_t now)
+{
+	line_input(b, in, len, now);
+}
+
+void smtp_input(struct bot *b, const uint8_t *in, size_t len, int64_t now)
+{
+	line_input(b, in, len, now);
+}
+
 /* Redis */
 
 enum { R_OK, R_PONG, R_ENDLESS, R_ERROR };
@@ -82,6 +328,10 @@ static void redis_command(struct bot *b, int64_t now)
 	for (size_t i = 0; i < ARRAY_SIZE(endless); i++) {
 		reply = starts(t->text, endless[i]) ? R_ENDLESS : reply;
 	}
+	if (is_http(t->text)) {
+		b->dull = true;
+		reply = R_ENDLESS;
+	}
 	t->len = 0;
 
 	if (b->owed < 16) {
@@ -102,7 +352,7 @@ void redis_input(struct bot *b, const uint8_t *in, size_t len, int64_t now)
 	enum { START, WORDS, SIZE, PLAIN };
 
 	b->heard = true;
-	for (size_t i = 0; i < len; i++) {
+	for (size_t i = 0; i < len && !b->dull; i++) {
 		uint8_t c = in[i];
 
 		if (b->left > 0) {

@@ -37,6 +37,14 @@ config SINKR_SSH_SESSIONS
 	help
 	  The others get the simple trap. Costs about 0.7 KB each. No more than 127.
 
+config SINKR_FTP_TALK_PERCENT
+	int "Share of FTP bots that get a conversation"
+	default 50
+	range 0 100
+	help
+	  They show logins and commands. The others get a greeting that never
+	  ends, which holds patient bots for hours.
+
 config SINKR_BLOCKED_SECONDS
 	int "Seconds to keep a bot that does not read what we send"
 	default 600

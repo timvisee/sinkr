@@ -9,10 +9,20 @@ Some traps hold a conversation first, because bots leave when an answer makes
 no sense. SSH and Telnet ask for a login, refuse most first tries, and then show
 a fake shell with canned answers. PostgreSQL, MySQL, Redis, VNC, Remote Desktop
 and Android debugging let everyone in and then answer the first real question
-forever.
+forever. FTP and Email take logins and commands until one gets an endless answer.
+Half of the FTP bots get an endless greeting instead, which patient ones sit
+through for hours: see `CONFIG_SINKR_FTP_TALK_PERCENT`.
 
 A stats page on port 4040 shows who is stuck, what they tried, and how much
 time they lost.
+
+![The board on top of a network switch, with its light glowing green](docs/device.jpg)
+
+*The board at 40C3. Green means online and less than half full.*
+
+![The stats page on a laptop: stuck bots, traps, longest visits, passwords and commands](docs/screenshot.png)
+
+*Sample data: the addresses, logins and numbers are made up.*
 
 ## Stats page
 
@@ -26,8 +36,8 @@ Open `/reset` on the same port to set all stats back to zero.
 
 The page shows **every login that bots try, passwords included, in plain text**,
 and the board saves them. If you or a visitor types a real password into a trap,
-it is on the page until you reset it. SSH, Telnet, FTP, PostgreSQL and Redis can
-show passwords. MySQL and VNC only ever send a scrambled form.
+it is on the page until you reset it. SSH, Telnet, FTP, Email, web logins,
+PostgreSQL and Redis can show passwords. MySQL and VNC only ever send a scrambled form.
 
 ## Setting the password
 
